@@ -2,10 +2,10 @@
 
 > **AI disclosure:** AI was used to help develop this Archipelago mod.
 
-An Archipelago multiworld for **Moon Sweepers** (DragDrop Games, Steam app 5335510). Every one of the Moon's
-**163,842 sectors** can be a check, along with 195 flags, 26 lunar sites, 33 achievements and 63 shop purchases.
-The maximal seed has **164,159 locations**; money, tools, containers, upgrade-tree nodes and vehicles are shuffled
-across the multiworld.
+An Archipelago multiworld for **Moon Sweepers** (DragDrop Games, Steam app 5335510). Cleaning-count milestones
+award checks, along with 195 flags, 26 lunar sites, 33 achievements and 134 shop purchases. Milestones stop at the
+configured cleaning goal, not at the Moon's 163,842 sector IDs. Money, tools, containers, upgrade-tree nodes
+and vehicles are shuffled across the multiworld; base tools are optional and unshuffled by default.
 
 - Current status, evidence and known gaps: [FINDINGS.md](FINDINGS.md)
 - Game-side install: [INSTALL.md](INSTALL.md)
@@ -43,14 +43,69 @@ Full instructions, including the bridge-folder override and troubleshooting: [IN
 
 | Option | Meaning |
 |---|---|
-| `sector_checks` | `all` (163,842 sectors, max seed) or `sample` every Nth |
+| `sector_check_mode` | `count` (default): cleaned-sector milestones; `physical`: individual sector IDs |
+| `sector_checks` | `all`: every sector up to the goal; `sample`: every Nth, including the final goal milestone |
 | `sector_sample` | step for `sample` |
 | `flag_checks` / `site_checks` / `achievement_checks` | include those checks |
 | `goal_sectors` | sectors to clean to finish (default 500) |
 | `money_multiplier` | x1, x2, x3, x4, x5, x10, x20 or x100 on every money item |
+| `shuffle_tools` | default `false`: buy/use brushes normally; `true`: shuffle brush unlock items |
 
 The launcher's **Options Creator** reads these from `web_world.py`; the built-in YAML template is at
 `world/moon_sweepers/docs/Moon Sweepers.yaml`.
+
+For example, goal 690 with sample 3 creates **230 sector checks**, awarded at 3, 6, ... 690 cleaned sectors
+regardless of where you sweep. Initially empty sectors do not award count-mode checks.
+
+Normal logic starts with one reachable milestone. Each received non-money item copy adds at least one more
+until the cap, with quadratic growth later. All existing upgrade/tool/vehicle copies are progression for this
+estimated logic; extra copies above their normal caps do not count. Universal Tracker shows the next five
+milestones beyond normal capacity as difficult/yellow, without using them to guarantee generation.
+Building unlocks are not implemented.
+
+## Shops and received items
+
+With the default `shuffle_tools: false`, brushes are ordinary cash purchases and immediately usable.
+Purchasing one still sends its AP location. The five brush items are replaced with money filler, not pre-granted.
+Containers, upgrade-tree effects and vehicles remain shuffled.
+
+New seeds exclude Collector Uplink, the automatically unlocked `core` node, from both shop checks and
+the item pool. Slot-data version 6 preserves its IDs and restores the original pool/check for older seeds.
+
+New seeds separate **purchased AP checks** from **received upgrade effects**. Buying a shuffled shop tier
+spends the normal price and sends that location, but does not grant its upgrade. Receiving an item grants
+its effect for free and never completes its shop location. Shop tiers and prices follow purchased checks,
+even when the matching items arrive in another order.
+
+Native branch prerequisites use actual received upgrades: for example, Exo Frame still needs Servo Stride III
+and Lunar Leap II. Containers wait for their real base tool, and vehicle upgrade tabs remain locked until
+the model is owned. Received effects may bypass connected-tree prerequisites; unavailable tools/vehicles
+keep their dependent grants pending. When tools are shuffled, received tools can be equipped from inventory
+without replacing a belt slot.
+Uncatalogued gear and buildings retain vanilla behavior.
+
+With `shuffle_tools: true`, generation conservatively respects the supply-wall tool chain: Toothbrush (starting), Nail Brush, Hand Brush,
+Household Broom, Wide Broom, Extra Wide Broom. Each tool's check requires the preceding brush items; container
+checks require that chain including their own tool. All vehicle purchase and upgrade checks require Nail Brush,
+Hand Brush and Household Broom, ensuring access to the vanilla Build Tool and construction of a garage.
+With tools unshuffled, logic assumes those tools and the Build Tool can be bought with farmable cash;
+vehicle upgrades still require their vehicle item, and actual container effects still wait for tool ownership.
+The Build Tool is not a shuffled item. The shuffled-tool chain is a conservative model of the reported supply-wall gates, not a
+restriction added to tool use. Fixing an already-generated circular placement requires a new seed.
+
+The first vehicle purchase per model is an AP check. After buying that check and receiving the model's vehicle
+item, further copies can be purchased normally. Vehicle delivery waits for an available garage.
+Keep the session's entire bridge folder in backups: purchased checks and pending receipts are separate ledgers.
+The tool option uses slot-data version 5 and requires **both updated components, a new seed and a fresh save**.
+Version-4 seeds keep independent shops with shuffled tools; older seeds retain additive shops and their legacy grant limitations.
+
+Vehicle upgrades are separate progressive items for each of the five visible models: Tuned Motors, Big Hopper,
+Turbo Kit, Cruise Control, Suction Control, Quick Release and Floodlights. The three hopper/suction/unload types
+do not apply to Crew Transport. There are 32 item types and 72 upgrade-tier checks.
+Receipts establish a minimum tier for every owned vehicle of that model, including vehicles acquired later.
+Pending tiers are reconstructed from the session's item journal across restarts; existing higher tiers are not
+reduced. Keep the journal when backing up a run. Grants preserve the wallet.
+New vehicle-upgrade checks require a fresh seed; old seeds retain their original pool and capacity curve.
 
 ## Build
 
@@ -60,6 +115,28 @@ dotnet build plugin/MoonSweepers.AP/MoonSweepers.AP.csproj -c Release
 
 The project targets .NET 6 and references the BepInEx + interop assemblies from the game folder. Set `GameDir` if
 the game is not at `C:\Steam\steamapps\common\Moon Sweepers`.
+
+To package the copied release world, run from the repository root:
+
+```powershell
+python -m zipfile -c release\moon_sweepers.apworld release\moon_sweepers
+python -m zipfile -c release\MoonSweepers-AP-0.1.0.zip release\moon_sweepers release\INSTALL.md release\MoonSweepers.AP.dll release\moon_sweepers.apworld
+```
+
+The `.apworld` must contain the `moon_sweepers` folder itself, not just its contents. Package a clean release
+tree without generated `__pycache__` directories or `.pyc` files.
+
+## Tests
+
+From an Archipelago source checkout or Python environment with its core modules available:
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py" -v
+dotnet run --project tests\SectorBridgeTests.csproj -- plugin\MoonSweepers.AP\bin\Release\MoonSweepers.AP.dll "E:\gamez\Steams\steamapps\common\Moon Sweepers"
+```
+
+The Python sector tests use real Archipelago classes and skip if that runtime is unavailable. The standalone
+C# checks load the built plugin and the specified game's BepInEx/interop assemblies; they do not launch the game.
 
 ## Reproduce the research
 

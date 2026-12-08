@@ -1,13 +1,14 @@
 from dataclasses import dataclass
 
-from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range
+from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range, Toggle
 
 
 class SectorChecks(Choice):
-    """How many of the Moon's 163,842 sectors become checks.
+    """How frequently sectors award checks, up to goal_sectors.
 
-    all: every sector (the max seed).
-    sample: every Nth sector, set by sector_sample."""
+    all: every cleared sector.
+    sample: every Nth cleared sector, plus the goal if it is not a multiple of N.
+    With physical mode, these select individual sector IDs instead."""
 
     display_name = "Sector Checks"
     option_all = 0
@@ -15,8 +16,19 @@ class SectorChecks(Choice):
     default = 0
 
 
+class SectorCheckMode(Choice):
+    """Count: award checks in order as sectors are cleaned, regardless of their IDs.
+    Physical: check specific sector IDs within the first goal_sectors IDs.
+    Old seeds without this option retain their original full-map ID checks."""
+
+    display_name = "Sector Check Mode"
+    option_count = 0
+    option_physical = 1
+    default = 0
+
+
 class SectorSample(Range):
-    """When sector_checks is sample, include every Nth sector."""
+    """When sector_checks is sample, award a check every N sectors."""
 
     display_name = "Sector Sample Step"
     range_start = 1
@@ -57,23 +69,35 @@ class MoneyMultiplier(Choice):
     default = 1
 
 
+class ShuffleTools(Toggle):
+    """Put the five purchasable brushes in the item pool instead of granting them when bought.
+
+    Off: tools are ordinary cash purchases and immediately usable; buying one still sends its AP check.
+    Containers, upgrade-tree effects and vehicles remain shuffled."""
+
+    display_name = "Shuffle Tools"
+
+
 class GoalSectors(Range):
-    """Clean this many sectors to finish the seed."""
+    """Clean this many sectors to finish the seed. The 12 initially empty sectors do not count."""
 
     display_name = "Goal: Sectors Cleaned"
     range_start = 1
-    range_end = 163842
+    range_end = 163830
     default = 500
 
 
 OPTION_GROUPS = [
-    OptionGroup("Checks", [SectorChecks, SectorSample, FlagChecks, SiteChecks, AchievementChecks]),
+    OptionGroup("Checks", [SectorCheckMode, SectorChecks, SectorSample, FlagChecks, SiteChecks, AchievementChecks]),
+    OptionGroup("Items", [ShuffleTools]),
     OptionGroup("Goal", [GoalSectors, MoneyMultiplier]),
 ]
 
 
 @dataclass
 class MoonSweepersOptions(PerGameCommonOptions):
+    shuffle_tools: ShuffleTools
+    sector_check_mode: SectorCheckMode
     sector_checks: SectorChecks
     sector_sample: SectorSample
     flag_checks: FlagChecks

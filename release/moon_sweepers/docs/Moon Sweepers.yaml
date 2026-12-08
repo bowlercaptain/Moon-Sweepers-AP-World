@@ -3,8 +3,11 @@ description: Moon Sweepers Archipelago template.
 
 game: Moon Sweepers
 Moon Sweepers:
-  # all: every one of the 163,842 sectors (the max seed).
-  # sample: every Nth sector, set by sector_sample.
+  # count: cleaning-count milestones, independent of sector IDs.
+  # physical: individual IDs within the first goal_sectors sectors.
+  sector_check_mode: count
+  # all: each cleaned sector up to the goal.
+  # sample: every N sectors, plus a final goal milestone for a partial interval.
   sector_checks: sample
   sector_sample: 10
 
@@ -12,8 +15,12 @@ Moon Sweepers:
   site_checks: true
   achievement_checks: true
 
-  # Clean this many sectors to finish.
+  # Clean this many sectors to finish; initially empty sectors do not count.
   goal_sectors: 500
 
   # Scale every money item: x1, x2, x3, x4, x5, x10, x20 or x100.
   money_multiplier: x1
+
+  # false: buy and use brushes normally; purchases still send checks.
+  # true: put brush unlocks in the AP pool and grant them only when received.
+  shuffle_tools: false

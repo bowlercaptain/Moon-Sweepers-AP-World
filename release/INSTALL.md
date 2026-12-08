@@ -108,7 +108,8 @@ A BepInEx error about **"Unsupported metadata version 108"** is expected from th
 takes over immediately after it. If you see `0 plugins to load`, the plugin DLL is in the wrong folder or the
 patcher is missing.
 
-4. Start or load a save. Once the Moon is loaded, the plugin creates the bridge folder and writes `status.json`.
+4. Connect the Moon Sweepers Client, then start or load its corresponding save. Once the Moon is loaded, the
+   plugin writes `status.json` inside the active bridge session (see section 7).
 
 ---
 
@@ -125,9 +126,9 @@ Archipelago\worlds\moon_sweepers\
   ...
 ```
 
-Or copy `release/moon_sweepers.apworld` into `Archipelago\custom_worlds\` and restart the launcher. If the launcher
-does not list the world from the `.apworld`, unzip it into `worlds\moon_sweepers\` instead — the folder form always
-works.
+Or copy `release/moon_sweepers.apworld` into `Archipelago\custom_worlds\` and restart the launcher. The `.apworld`
+must contain a single top-level `moon_sweepers` directory. When extracting it manually, extract into `worlds\`
+so the resulting folder is `worlds\moon_sweepers\`.
 
 Restart the Archipelago Launcher. You should see:
 
@@ -145,16 +146,61 @@ Minimal solo YAML:
 name: Jerrod
 game: Moon Sweepers
 Moon Sweepers:
+  sector_check_mode: count
   sector_checks: sample
   sector_sample: 10
   goal_sectors: 500
   money_multiplier: x10
+  shuffle_tools: false
 ```
 
-- `sector_checks: all` gives the maximal **164,159-location** seed and takes about three minutes to generate.
-- `sector_checks: sample` with `sector_sample: 10` is a normal playable seed (~16k sector checks).
+- `sector_check_mode: count` (default) awards checks at cleaning-count milestones, independent of sector IDs.
+- `sector_checks: all` creates one check per cleaned sector up to `goal_sectors`.
+- `sector_checks: sample` with `sector_sample: 10` and goal 500 creates **50 sector checks**, not ~16k.
+  Goal 690 with sample 3 creates **230**. A final partial interval still awards a check at the goal.
+- `sector_check_mode: physical` instead selects IDs within the first `goal_sectors` sectors, sampling from ID 1.
+- Initially empty sectors do not advance count-mode checks or the cleaning goal. New goals are capped at
+  163,830 actually dirty sectors.
 - `money_multiplier`: `x1`, `x2`, `x3`, `x4`, `x5`, `x10`, `x20`, `x100`. It scales every money item, for faster
   early tools and upgrades.
+- `shuffle_tools`: default `false`. Buy and use brushes normally with cash; purchases still send AP checks.
+  Their five unlock items become money filler. Set `true` to shuffle base tools; containers, tree effects
+  and vehicles remain shuffled in either mode.
+
+One sector milestone starts in normal logic. Each received non-money item copy expands the expected capacity
+by at least one check, until the goal cap; a quadratic curve unlocks larger batches later. All currently pooled
+tool, container, tree and vehicle copies count as progression, capped at their normal quantities. This is a
+grinding-time estimate, not a physical barrier: you may complete additional checks out of logic.
+Universal Tracker exposes the next five such milestones as yellow via its glitched-logic support.
+The victory event uses normal capacity, not this yellow allowance.
+
+Install both the plugin and world for new milestone seeds. Old seeds without `sector_check_mode` keep their
+full-map physical checks and old tracker rules; reconnecting does not convert their locations. Use a new seed
+to try count-based checks.
+
+New seeds also include 72 vehicle-upgrade checks, with progressive items separated by visible vehicle model
+and upgrade type. The plugin restores pending tiers from `items.jsonl` and applies them when a matching vehicle
+is owned, without charging the wallet. Each received copy establishes the next minimum tier, capped at the
+normal maximum, without reducing existing levels. Old seeds without `vehicle_upgrades` do not gain these
+locations or change their curve.
+
+Version-4 and newer seeds use replacement shops: purchasing a shuffled offer spends money and sends its AP location
+without granting the upgrade. Received items grant their effects for free, without sending purchase checks.
+Shop tiers track checks bought; native branch prerequisites still track actual received upgrades. Containers
+require their base tool, and vehicle upgrades require ownership of their model. Dependent receipts wait for a
+tool, vehicle or available garage. Received tools can be equipped from inventory; other gear/buildings stay vanilla.
+After buying a model's vehicle check and receiving its vehicle item, additional copies can be purchased normally.
+Install both updated components, generate a new seed and use a fresh save. Pre-version-4 seeds retain their old
+additive behavior and grant limitations. Back up the entire bridge session, not only its consumed-item offset.
+
+With `shuffle_tools: true`, generation conservatively gates brush checks behind earlier brush receipts, and container checks behind the
+chain through their own tool. Every vehicle check needs Nail Brush, Hand Brush and Household Broom first:
+the vanilla Build Tool and garage construction must be accessible before vehicles can supply progression.
+The Build Tool remains unshuffled. Regenerate after this logic correction; installing it alone cannot repair
+the item placement in an existing circular seed.
+With tools unshuffled, tools and construction access are assumed purchasable with farmable cash;
+model-specific vehicle upgrades still need the vehicle item. Actual container effects wait for tool ownership.
+The tool option uses version-5 slot data; older slots keep shuffled tools. Both plugin and world must be updated.
 
 Generate from the launcher or:
 
@@ -210,7 +256,12 @@ Then start the client with the same folder:
 python -m worlds.moon_sweepers.client --connect localhost:38281 --name Jerrod --bridge "C:\MoonSweepersAP\bridge" --nogui
 ```
 
-The bridge uses four files:
+The client uses the server's seed name, team and numeric slot to select a session. The server address and port
+are not part of this identity, so moving a seed to another host does not reset progress. Reconnecting to the
+same identity resumes its queues and offsets; another seed, team or slot gets separate state.
+
+The shared root contains `active.json`, which selects `sessions\<session-id>\`. The following files and their
+offset/check-history files live inside that session directory:
 
 | File | Direction | Contents |
 |---|---|---|
@@ -219,11 +270,23 @@ The bridge uses four files:
 | `slot.json` | client → plugin | goal, grants, purchase location names, money values |
 | `status.json` | plugin → client | live progress (sectors completed, items applied) |
 
+The client publishes the active session after writing its configuration. The plugin waits for that descriptor
+instead of reading files from the root, and follows session changes without a game restart.
+
+**Switch slots while at the main menu:** save and leave the current game, reconnect the client with the desired
+slot, then load that slot's corresponding save. The bridge does not select or isolate game saves. Switching
+identities while a different slot's save is loaded can grant items or report checks for the wrong save.
+
+**Upgrading from the old bridge format:** install both the updated plugin and `.apworld`. Existing files directly
+in the root are left untouched and are not automatically imported, because their seed identity is unknown.
+Use a fresh save for a new run. To resume an old run, back up and deliberately migrate its state before playing;
+otherwise its already-received items would be queued again in the new session.
+
 ---
 
 ## 8. Verify it is working
 
-1. Load a save. `status.json` should update within a second:
+1. Connect the client, then load the corresponding save. `sessions\<session-id>\status.json` should update within a second:
 
 ```json
 {"player":"local","completed":0,"goal":500,"sectors":163842,"checks_sent":12,...}
@@ -234,6 +297,10 @@ The bridge uses four files:
 4. In game, the wallet changes when money items arrive; tools/upgrades appear equipped or owned.
 5. Finish a sector: `Sector 000001` (or whichever) appears in the server log.
 
+Item offsets are scoped to a seed/team/slot, not a game save. Do not reset them to replay items or use a different
+save for that identity without first accounting for items already granted; doing so can duplicate or lose grants.
+The money multiplier applies to Archipelago money items, not ordinary in-game sales.
+
 ---
 
 ## 9. Troubleshooting
@@ -243,9 +310,9 @@ The bridge uses four files:
 | `0 plugins to load` | Plugin DLL not under `BepInEx\plugins\MoonSweepers.AP\`, or patcher DLL missing/misnamed |
 | `Unsupported metadata version 108` | Expected; confirm the patcher is present and log ends with `Chainloader startup complete` |
 | `MOONAP plugin loaded` but no `status.json` | World not loaded yet (main menu), or bridge folder override points somewhere else |
-| Client connects but no checks | Client and plugin must use the same bridge folder; check `slot.json` exists |
+| Client connects but no checks | Client and plugin must use the same bridge root; check `active.json` and the selected session's `slot.json` |
 | `Permission denied` writing bridge files | Use `moon_ap_path.txt` to move the bridge to a writable folder and pass `--bridge` |
-| Purchases do not send checks | Shop purchases are detected through `CrewPurchase`; buy through the normal shop UI |
+| Purchases do not send checks | Tools, container tiers, tree and vehicle upgrades are detected from saved levels. Only catalogued purchases have checks; vehicle purchases are detected when bought |
 | Wrong or doubled money | `money_multiplier` applies to filler money; old seeds use x1 |
 | Game updated and mods stopped | Steam restored the original exe/dlls. Reinstall BepInEx + patcher; the patcher regenerates interop on the next start |
 | Interop fails after an update | Check the patcher page for a new release; metadata version may have changed again |

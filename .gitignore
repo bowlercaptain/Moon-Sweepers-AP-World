@@ -11,6 +11,8 @@ research/api_dump.txt
 research/screen*.png
 plugin/**/bin/
 plugin/**/obj/
+tests/bin/
+tests/obj/
 
 # Raw extracted binaries — regenerate with tools/moon_textassets.py
 research/textassets/*.bin

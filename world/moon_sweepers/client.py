@@ -16,9 +16,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
-import time
 from pathlib import Path
 
 import colorama
@@ -36,38 +36,78 @@ class MoonContext(CommonContext):
 
     def __init__(self, server_address: str | None, password: str | None, bridge: Path):
         super().__init__(server_address, password)
-        self.bridge = bridge
+        self.bridge_root = bridge
+        self.bridge: Path | None = None
+        self.bridge_identity: tuple[str, int, int] | None = None
         self.check_offset = 0
         self.items_sent = 0
         self.goal_sent = False
         self.slot_written_for: int | None = None
         self.name_to_id: dict[str, int] = {}
         self.slot_data: dict = {}
-        self._read_offsets()
+        self.unresolved_item_id: int | None = None
 
     # ---- bridge state -------------------------------------------------
+    def _activate_bridge(self) -> None:
+        if not self.server_seed_name or self.team is None or self.slot is None:
+            raise ValueError("Cannot activate bridge without a server seed name, team and slot.")
+        identity = (self.server_seed_name, self.team, self.slot)
+        if self.bridge_identity == identity:
+            return
+        session = hashlib.sha256(json.dumps(identity, ensure_ascii=True).encode("utf-8")).hexdigest()
+        bridge = self.bridge_root / "sessions" / session
+        bridge.mkdir(parents=True, exist_ok=True)
+        if self.bridge_identity is None and (self.bridge_root / "items.jsonl").exists():
+            logger.warning("Legacy root bridge files are not imported. Use a fresh save for a new run; "
+                           "resuming a legacy run requires deliberate migration to avoid replaying items.")
+        self.bridge_identity = None
+        self.bridge = bridge
+        self.check_offset = 0
+        self.items_sent = 0
+        self.goal_sent = False
+        self.slot_written_for = None
+        self.unresolved_item_id = None
+        self.name_to_id.clear()
+        self._read_offsets()
+        self.goal_sent = (bridge / "goal_sent.txt").exists()
+        self.finished_game = False
+        self.bridge_identity = identity
+        logger.info(f"Using bridge for seed {identity[0]}, team {identity[1]}, slot {identity[2]}: {bridge}")
+
+    def _bridge_is_current(self) -> bool:
+        return self.bridge_identity == (self.server_seed_name, self.team, self.slot)
+
+    @staticmethod
+    def _write_json(path: Path, payload: dict) -> None:
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(temporary, path)
+
     def _read_offsets(self) -> None:
-        self.bridge.mkdir(parents=True, exist_ok=True)
         try:
             self.check_offset = int((self.bridge / "client_offset.txt").read_text().strip() or 0)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             self.check_offset = 0
         try:
             self.items_sent = int((self.bridge / "client_items.txt").read_text().strip() or 0)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             self.items_sent = 0
+        if self.check_offset < 0 or self.items_sent < 0:
+            raise ValueError(f"Negative bridge offsets in {self.bridge}")
 
     def _write_offsets(self) -> None:
         try:
             (self.bridge / "client_offset.txt").write_text(str(self.check_offset))
             (self.bridge / "client_items.txt").write_text(str(self.items_sent))
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.error(f"Could not save bridge offsets in {self.bridge}: {exc}")
+            raise
 
     # ---- AP connection ------------------------------------------------
     def on_package(self, cmd: str, args: dict) -> None:
         if cmd == "Connected":
             self.slot_data = args.get("slot_data") or {}
+            self.slot_written_for = None
         super().on_package(cmd, args)
 
     async def server_auth(self, password_requested: bool = False):
@@ -84,7 +124,7 @@ class MoonContext(CommonContext):
         self.name_to_id = {name: loc_id for loc_id, name in lookup.items()}
 
     def _write_slot_data(self) -> None:
-        if self.slot is None or self.slot_data is None:
+        if self.bridge is None or self.slot is None:
             return
         if self.slot_written_for == self.slot:
             return
@@ -92,22 +132,37 @@ class MoonContext(CommonContext):
         payload.setdefault("goal_sectors", 500)
         payload["player"] = self.auth
         payload["slot"] = self.slot
-        try:
-            (self.bridge / "slot.json").write_text(json.dumps(payload))
-            self.slot_written_for = self.slot
-            logger.info(f"Wrote slot data ({payload.get('goal_sectors')} sectors goal) to {self.bridge}")
-        except OSError as exc:
-            logger.warning(f"Could not write slot.json: {exc}")
+        payload["seed_name"] = self.server_seed_name
+        payload["team"] = self.team
+        self._write_json(self.bridge / "slot.json", payload)
+        # Publish only after the new session's configuration is complete.
+        self._write_json(self.bridge_root / "active.json", {
+            "session": self.bridge.name,
+            "seed_name": self.server_seed_name,
+            "team": self.team,
+            "slot": self.slot,
+        })
+        self.slot_written_for = self.slot
+        logger.info(f"Wrote slot data ({payload.get('goal_sectors')} sectors goal) to {self.bridge}")
 
     # ---- checks -------------------------------------------------------
     async def _poll_checks(self) -> None:
+        bridge = self.bridge
+        identity = self.bridge_identity
+        if self.goal_sent and not self.finished_game:
+            await self.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL}])
+            if self.bridge_identity != identity or not self._bridge_is_current():
+                return
+            self.finished_game = True
         path = self.bridge / "checks.jsonl"
         if not path.exists():
             return
         try:
             with path.open("r", encoding="utf-8") as handle:
                 handle.seek(self.check_offset)
-                for line in handle:
+                while line := handle.readline():
+                    if self.bridge != bridge or not self._bridge_is_current():
+                        return
                     line = line.strip()
                     if not line:
                         continue
@@ -119,6 +174,9 @@ class MoonContext(CommonContext):
                         if not self.goal_sent:
                             self.goal_sent = True
                             await self.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL}])
+                            if self.bridge != bridge or not self._bridge_is_current():
+                                return
+                            self.finished_game = True
                             logger.info("Goal sent to the server.")
                         continue
                     name = msg.get("location")
@@ -129,9 +187,12 @@ class MoonContext(CommonContext):
                         logger.debug(f"Unknown location in bridge: {name}")
                         continue
                     await self.check_locations([loc_id])
+                    if self.bridge != bridge or not self._bridge_is_current():
+                        return
                 self.check_offset = handle.tell()
-        except OSError:
-            return
+        except OSError as exc:
+            logger.error(f"Could not read bridge checks from {path}: {exc}")
+            raise
         self._write_offsets()
 
     # ---- items --------------------------------------------------------
@@ -139,8 +200,8 @@ class MoonContext(CommonContext):
         if not self.items_received:
             return
         if self.items_sent > len(self.items_received):
-            # New session with fewer items than before (new seed): restart.
-            self.items_sent = 0
+            logger.warning("Received item history is shorter than this session's saved offset; not replaying items.")
+            return
         if self.items_sent == len(self.items_received):
             return
 
@@ -148,7 +209,13 @@ class MoonContext(CommonContext):
         new_lines = []
         for index in range(self.items_sent, len(self.items_received)):
             item = self.items_received[index]
-            name = self.item_names.lookup_in_slot(item.item, item.player)
+            name = self.item_names[self.game].get(item.item)
+            if name is None:
+                if self.unresolved_item_id != item.item:
+                    logger.warning(f"Cannot resolve Moon Sweepers item ID {item.item}; waiting for item data.")
+                    self.unresolved_item_id = item.item
+                break
+            self.unresolved_item_id = None
             new_lines.append(json.dumps({"index": index, "item": name, "player": item.player}))
         if not new_lines:
             return
@@ -158,7 +225,7 @@ class MoonContext(CommonContext):
         except OSError as exc:
             logger.warning(f"Could not write items.jsonl: {exc}")
             return
-        self.items_sent = len(self.items_received)
+        self.items_sent += len(new_lines)
         self._write_offsets()
         logger.info(f"Queued {len(new_lines)} item(s) for the game.")
 
@@ -167,11 +234,13 @@ class MoonContext(CommonContext):
         while not self.exit_event.is_set():
             try:
                 if self.slot is not None:
+                    self._activate_bridge()
                     if not self.name_to_id:
                         self._build_name_lookup()
                     self._write_slot_data()
                     await self._poll_checks()
-                    await self._push_items()
+                    if self._bridge_is_current():
+                        await self._push_items()
             except Exception as exc:  # keep the bridge alive
                 logger.exception(f"Moon bridge error: {exc}")
             await asyncio.sleep(0.5)
@@ -198,7 +267,7 @@ async def _main(args: argparse.Namespace) -> None:
 def launch(*launch_args: str) -> None:
     parser = get_base_parser(description="Moon Sweepers Archipelago Client")
     parser.add_argument("--name", default=None, help="Slot name to connect as.")
-    parser.add_argument("--bridge", default=None, help="Path to BepInEx/config/moon_ap.")
+    parser.add_argument("--bridge", default=None, help="Shared bridge root (normally BepInEx/config/moon_ap).")
     parser.add_argument("url", nargs="?", help="archipelago:// connection URL")
     args = handle_url_arg(parser.parse_args(launch_args or None), parser)
     Utils.init_logging("MoonSweepersClient", exception_logger="Client")
