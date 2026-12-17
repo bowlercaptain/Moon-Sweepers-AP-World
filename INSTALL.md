@@ -147,18 +147,19 @@ name: Jerrod
 game: Moon Sweepers
 Moon Sweepers:
   sector_check_mode: count
-  sector_checks: sample
-  sector_sample: 10
-  goal_sectors: 500
+  count_sector_goal: 500
+  count_sector_sample: 10
+  goal_sectors: 163830
   money_multiplier: x10
   shuffle_tools: false
 ```
 
-- `sector_check_mode: count` (default) awards checks at cleaning-count milestones, independent of sector IDs.
-- `sector_checks: all` creates one check per cleaned sector up to `goal_sectors`.
-- `sector_checks: sample` with `sector_sample: 10` and goal 500 creates **50 sector checks**, not ~16k.
-  Goal 690 with sample 3 creates **230**. A final partial interval still awards a check at the goal.
-- `sector_check_mode: physical` instead selects IDs within the first `goal_sectors` sectors, sampling from ID 1.
+- `sector_check_mode` selects `count`, `physical`, `both`, or `neither`.
+- `count_sector_goal: 500` and `count_sector_sample: 10` create **50 count checks**. A final partial
+  interval also awards the count limit. `physical_sector_goal` and `physical_sector_sample` independently
+  select physical IDs, starting at ID 1. Set either sample to 1 for every sector.
+- A track goal or sample of 0 inherits the old `goal_sectors` or `sector_checks`/`sector_sample` settings.
+- `goal_sectors` independently controls victory, defaulting to 163,830.
 - Initially empty sectors do not advance count-mode checks or the cleaning goal. New goals are capped at
   163,830 actually dirty sectors.
 - `money_multiplier`: `x1`, `x2`, `x3`, `x4`, `x5`, `x10`, `x20`, `x100`. It scales every money item, for faster
@@ -174,9 +175,8 @@ grinding-time estimate, not a physical barrier: you may complete additional chec
 Universal Tracker exposes the next five such milestones as yellow via its glitched-logic support.
 The victory event uses normal capacity, not this yellow allowance.
 
-Install both the plugin and world for new milestone seeds. Old seeds without `sector_check_mode` keep their
-full-map physical checks and old tracker rules; reconnecting does not convert their locations. Use a new seed
-to try count-based checks.
+Install both the plugin and world for version-7 seeds. Their network names are ordinal count thresholds and
+decimal physical IDs. Older seeds retain their original location names, settings and tracker rules.
 
 New seeds also include 72 vehicle-upgrade checks, with progressive items separated by visible vehicle model
 and upgrade type. The plugin restores pending tiers from `items.jsonl` and applies them when a matching vehicle

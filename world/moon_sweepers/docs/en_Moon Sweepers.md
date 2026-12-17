@@ -6,11 +6,12 @@ Moon Sweepers divides the Moon into **163,842 hexagonal sectors**. By default, c
 have cleaned, not which IDs they have. Country flags, lunar landing sites, achievements and shop purchases are
 checks too, and money, tools, containers, upgrade-tree nodes and vehicles are shuffled across the multiworld.
 
-New seeds stop sector checks at the goal. The maximum cleaning goal excludes 12 initially empty sectors:
+Count and physical checks have separate limits. The maximum cleaning goal excludes 12 initially empty sectors:
 
 | Source | Count |
 |---|---:|
 | Cleaned-sector milestones | 163,830 |
+| Physical sector IDs | 163,842 |
 | Country flags | 195 |
 | Lunar sites | 26 |
 | Achievements | 33 |
@@ -69,13 +70,18 @@ older slots keep their shuffled tools.
 
 ## Goal
 
-Clean the configured number of sectors (default 500). `sector_check_mode: count` awards checks in order regardless
-of the sectors cleaned. With goal 690 and `sector_checks: sample`, `sector_sample: 3`, there are **230** checks,
-at 3, 6, ... 690 cleaned sectors. A partial final interval also awards the goal check. `sector_checks: all`
-awards one check per cleaned sector up to the goal.
+Clean `goal_sectors` sectors to win (default 163,830). The two check tracks have independent limits and
+sample rates, which can be below or above the victory target. `sector_check_mode` selects `count`, `physical`,
+`both`, or `neither`.
 
-`sector_check_mode: physical` selects specific IDs within the first `goal_sectors` sectors instead.
-Old seeds without this option retain full-map physical-ID checks.
+With `count_sector_goal: 690` and `count_sector_sample: 3`, there are **230** checks, at 3, 6, ... 690
+cleaned sectors. A partial interval also awards the final milestone. `physical_sector_goal` limits the
+physical IDs and `physical_sector_sample` selects every Nth ID starting with 1. A sample of 1 enables
+every check in that track. A track's goal or sample of 0 inherits the original `goal_sectors` or
+`sector_checks`/`sector_sample` settings respectively.
+
+New network names are ordinal count thresholds (`3rd`, `6th`, ...) and decimal physical IDs (`1`, `4`, ...).
+Version-7 slots require the updated plugin and client. Older slots retain their original names and behavior.
 
 ## Estimated progression
 

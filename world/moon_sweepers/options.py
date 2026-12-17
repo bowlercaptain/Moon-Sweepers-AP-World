@@ -4,11 +4,10 @@ from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, 
 
 
 class SectorChecks(Choice):
-    """How frequently sectors award checks, up to goal_sectors.
+    """Legacy sampling setting used when a track's sample is 0.
 
-    all: every cleared sector.
-    sample: every Nth cleared sector, plus the goal if it is not a multiple of N.
-    With physical mode, these select individual sector IDs instead."""
+    all: every sector in the enabled track.
+    sample: every Nth sector; count mode also includes its final limit."""
 
     display_name = "Sector Checks"
     option_all = 0
@@ -18,12 +17,15 @@ class SectorChecks(Choice):
 
 class SectorCheckMode(Choice):
     """Count: award checks in order as sectors are cleaned, regardless of their IDs.
-    Physical: check specific sector IDs within the first goal_sectors IDs.
+    Physical: check specific sector IDs within the physical track's limit.
+    Both: use both tracks. Neither: disable sector checks.
     Old seeds without this option retain their original full-map ID checks."""
 
     display_name = "Sector Check Mode"
     option_count = 0
     option_physical = 1
+    option_both = 2
+    option_neither = 3
     default = 0
 
 
@@ -34,6 +36,42 @@ class SectorSample(Range):
     range_start = 1
     range_end = 1000
     default = 10
+
+
+class CountSectorGoal(Range):
+    """Last cleaned-sector milestone. 0 inherits goal_sectors for older YAMLs."""
+
+    display_name = "Count Check Limit"
+    range_start = 0
+    range_end = 163830
+    default = 0
+
+
+class PhysicalSectorGoal(Range):
+    """Check selected physical sector IDs up to this number. 0 inherits goal_sectors."""
+
+    display_name = "Physical Sector Check Limit"
+    range_start = 0
+    range_end = 163842
+    default = 0
+
+
+class CountSectorSample(Range):
+    """Count milestones occur every N sectors; 1 means every sector. 0 inherits the legacy setting."""
+
+    display_name = "Count Check Sample"
+    range_start = 0
+    range_end = 1000
+    default = 0
+
+
+class PhysicalSectorSample(Range):
+    """Select every Nth physical sector ID; 1 means every sector. 0 inherits the legacy setting."""
+
+    display_name = "Physical Sector Check Sample"
+    range_start = 0
+    range_end = 1000
+    default = 0
 
 
 class FlagChecks(DefaultOnToggle):
@@ -79,16 +117,19 @@ class ShuffleTools(Toggle):
 
 
 class GoalSectors(Range):
-    """Clean this many sectors to finish the seed. The 12 initially empty sectors do not count."""
+    """Clean this many sectors to finish the seed, independently of check limits.
+    The 12 initially empty sectors do not count."""
 
     display_name = "Goal: Sectors Cleaned"
     range_start = 1
     range_end = 163830
-    default = 500
+    default = 163830
 
 
 OPTION_GROUPS = [
-    OptionGroup("Checks", [SectorCheckMode, SectorChecks, SectorSample, FlagChecks, SiteChecks, AchievementChecks]),
+    OptionGroup("Checks", [SectorCheckMode, CountSectorGoal, CountSectorSample,
+                           PhysicalSectorGoal, PhysicalSectorSample, SectorChecks, SectorSample,
+                           FlagChecks, SiteChecks, AchievementChecks]),
     OptionGroup("Items", [ShuffleTools]),
     OptionGroup("Goal", [GoalSectors, MoneyMultiplier]),
 ]
@@ -100,6 +141,10 @@ class MoonSweepersOptions(PerGameCommonOptions):
     sector_check_mode: SectorCheckMode
     sector_checks: SectorChecks
     sector_sample: SectorSample
+    count_sector_goal: CountSectorGoal
+    count_sector_sample: CountSectorSample
+    physical_sector_goal: PhysicalSectorGoal
+    physical_sector_sample: PhysicalSectorSample
     flag_checks: FlagChecks
     site_checks: SiteChecks
     achievement_checks: AchievementChecks

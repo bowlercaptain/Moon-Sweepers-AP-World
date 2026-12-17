@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from BaseClasses import ItemClassification, Region
-from worlds.AutoWorld import World
+from worlds.AutoWorld import World, data_package_checksum
 
 from . import data, items, locations, rules, web_world
 from . import options as moon_options
+
+if TYPE_CHECKING:
+    from NetUtils import MultiData
 
 
 class MoonSweepersWorld(World):
@@ -28,6 +31,7 @@ class MoonSweepersWorld(World):
     independent_shop = True
     tool_shuffle_supported = True
     legacy_core_upgrade = False
+    separate_sector_tracks = True
 
     item_name_to_id: ClassVar[dict[str, int]] = items.ITEM_NAME_TO_ID
     location_name_to_id: ClassVar[dict[str, int]] = locations.LOCATION_NAME_TO_ID
@@ -50,8 +54,14 @@ class MoonSweepersWorld(World):
                                  and bool(passthrough.get("independent_shop")))
         self.tool_shuffle_supported = passthrough.get("slot_data_version", 0) >= 5
         self.legacy_core_upgrade = passthrough.get("slot_data_version", 0) < 6
+        self.separate_sector_tracks = passthrough.get("slot_data_version", 0) >= 7
         for name in ("sector_check_mode", "sector_checks", "sector_sample", "goal_sectors",
+                     "count_sector_goal", "count_sector_sample", "physical_sector_goal", "physical_sector_sample",
                      "money_multiplier", "flag_checks", "site_checks", "achievement_checks", "shuffle_tools"):
+            if not self.separate_sector_tracks and name in {
+                "count_sector_goal", "count_sector_sample", "physical_sector_goal", "physical_sector_sample",
+            }:
+                continue
             option = getattr(self.options, name)
             default = True if name == "shuffle_tools" else "physical" if name == "sector_check_mode" else option.value
             value = passthrough.get(name, default)
@@ -65,6 +75,41 @@ class MoonSweepersWorld(World):
     @staticmethod
     def interpret_slot_data(slot_data: dict[str, Any]) -> dict[str, Any]:
         return slot_data
+
+    def modify_multidata(self, multidata: MultiData) -> None:
+        used_ids = {
+            location_id
+            for slot, info in multidata["slot_info"].items()
+            if info.game == self.game
+            for location_id in multidata["locations"].get(slot, {})
+        }
+        package = multidata["datapackage"][self.game]
+        original_names = package["location_name_to_id"]
+        def exported_name(name: str) -> str:
+            return locations.network_location_name(name) if self.separate_sector_tracks else name
+
+        missing_ids = {
+            location_id for location_id in used_ids
+            if (name := self.location_id_to_name.get(location_id)) is None
+            or original_names.get(exported_name(name), original_names.get(name)) != location_id
+        }
+        if missing_ids:
+            raise ValueError(f"Missing Moon Sweepers datapackage locations: {sorted(missing_ids)}")
+
+        used_names = {exported_name(self.location_id_to_name[location_id]) for location_id in used_ids}
+        if len(used_names) != len(used_ids):
+            raise ValueError("Duplicate Moon Sweepers datapackage location names")
+        reduced = {key: value for key, value in package.items() if key != "checksum"}
+        reduced["location_name_to_id"] = dict(sorted(
+            (exported_name(self.location_id_to_name[location_id]), location_id) for location_id in used_ids
+        ))
+        reduced["location_name_groups"] = {
+            group: sorted(exported_name(name) for name in names if exported_name(name) in used_names)
+            for group, names in package["location_name_groups"].items()
+        }
+        reduced = dict(sorted(reduced.items()))
+        reduced["checksum"] = data_package_checksum(reduced)
+        multidata["datapackage"][self.game] = reduced
 
     @property
     def progression_counts(self) -> Mapping[str, int]:
@@ -82,34 +127,36 @@ class MoonSweepersWorld(World):
     def create_regions(self) -> None:
         moon = Region("Moon", self.player, self.multiworld)
         names = locations.included_names(self)
-        sector_names = locations.sector_check_names(self)
+        tracks = locations.sector_check_tracks(self)
+        sector_names = [name for track in tracks for name in track]
         if not self.legacy_sector_checks:
             sector_set = set(sector_names)
             names = [name for name in names if name not in sector_set]
             counts = self.progression_counts
             maximum_points = sum(counts.values())
-            requirements = rules.required_points(len(sector_names), maximum_points)
             regions: dict[int, Region] = {}
-            for ordinal, (name, required) in enumerate(zip(sector_names, requirements), 1):
-                if required not in regions:
-                    region = Region(f"Cleaning Capacity {required}", self.player, self.multiworld)
-                    self.multiworld.regions.append(region)
-                    moon.connect(
-                        region,
-                        rule=lambda state, needed=required: (
-                            rules.progression_points(state, self.player, counts) >= needed
-                            or state.has(items.GRINDING_ITEM, self.player)
-                        ),
+            for track in tracks:
+                requirements = rules.required_points(len(track), maximum_points)
+                for ordinal, (name, required) in enumerate(zip(track, requirements), 1):
+                    if required not in regions:
+                        region = Region(f"Cleaning Capacity {required}", self.player, self.multiworld)
+                        self.multiworld.regions.append(region)
+                        moon.connect(
+                            region,
+                            rule=lambda state, needed=required: (
+                                rules.progression_points(state, self.player, counts) >= needed
+                                or state.has(items.GRINDING_ITEM, self.player)
+                            ),
+                        )
+                        regions[required] = region
+                    region = regions[required]
+                    region.add_locations({name: self.location_name_to_id[name]}, locations.MoonSweepersLocation)
+                    region.locations[-1].access_rule = lambda state, number=ordinal, track_count=len(track): (
+                        not state.has(items.GRINDING_ITEM, self.player)
+                        or number <= rules.sector_capacity(
+                            rules.progression_points(state, self.player, counts), track_count, maximum_points
+                        ) + rules.YELLOW_BAND
                     )
-                    regions[required] = region
-                region = regions[required]
-                region.add_locations({name: self.location_name_to_id[name]}, locations.MoonSweepersLocation)
-                region.locations[-1].access_rule = lambda state, number=ordinal: (
-                    not state.has(items.GRINDING_ITEM, self.player)
-                    or number <= rules.sector_capacity(
-                        rules.progression_points(state, self.player, counts), len(sector_names), maximum_points
-                    ) + rules.YELLOW_BAND
-                )
         address = {name: (None if name == locations.VICTORY_NAME else self.location_name_to_id[name]) for name in names}
         moon.add_locations(address, locations.MoonSweepersLocation)
         self.multiworld.regions.append(moon)
@@ -135,7 +182,8 @@ class MoonSweepersWorld(World):
                     rules.shop_access(state, self.player, kind, item_id, shuffle_tools=bool(self.options.shuffle_tools))
                 )
         if not self.legacy_sector_checks:
-            count = len(locations.sector_check_names(self))
+            count = (self.options.goal_sectors.value if self.separate_sector_tracks
+                     else len(locations.sector_check_names(self)))
             counts = self.progression_counts
             self.multiworld.get_location(locations.VICTORY_NAME, self.player).access_rule = lambda state: (
                 rules.sector_capacity(rules.progression_points(state, self.player, counts),
@@ -164,7 +212,7 @@ class MoonSweepersWorld(World):
                 item_id = str(data.VEHICLE_INDICES.index(int(item_id)))
             purchases[f"{kind}:{item_id}:{level}"] = name
         slot: dict[str, Any] = {
-            "slot_data_version": (6 if not self.legacy_core_upgrade else
+            "slot_data_version": (7 if self.separate_sector_tracks else 6 if not self.legacy_core_upgrade else
                                  5 if self.tool_shuffle_supported else 4) if self.independent_shop
             else 3 if self.vehicle_upgrades_enabled else 2,
             "independent_shop": self.independent_shop,
@@ -190,4 +238,9 @@ class MoonSweepersWorld(World):
                                         for _, upgrade_id, maximum in items.VEHICLE_UPGRADE_ITEMS}
         if self.tool_shuffle_supported:
             slot["shuffle_tools"] = bool(self.options.shuffle_tools)
+        if self.separate_sector_tracks:
+            for track in ("count", "physical"):
+                goal, step = locations.track_settings(self, track)
+                slot[f"{track}_sector_goal"] = goal
+                slot[f"{track}_sector_sample"] = step
         return slot

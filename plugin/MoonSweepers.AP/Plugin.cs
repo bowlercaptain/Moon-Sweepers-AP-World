@@ -610,11 +610,10 @@ namespace MoonSweepers.AP
         {
             try
             {
-                if (Slot.SectorCheckMode == "count")
-                {
+                if (Slot.CountSectorChecks)
                     PollSectorMilestones(world.CompletedRegionCount);
+                if (!Slot.PhysicalSectorChecks)
                     return;
-                }
                 var st = world.regionStates;
                 if (st == null)
                     return;
@@ -629,7 +628,7 @@ namespace MoonSweepers.AP
                         InitialSectors = true;
                         for (int i = 0; i < len; i++)
                             if (ShouldSendSector(i) && PrevStates[i] != 0 && world.IsRegionComplete(i))
-                                Send(SectorName(i));
+                                Send(SectorLocationName(i));
                     }
                     return;
                 }
@@ -637,7 +636,7 @@ namespace MoonSweepers.AP
                 {
                     byte now = st[i];
                     if (ShouldSendSector(i) && PrevStates[i] != now && world.IsRegionComplete(i))
-                        Send(SectorName(i));
+                        Send(SectorLocationName(i));
                     PrevStates[i] = now;
                 }
             }
@@ -649,17 +648,17 @@ namespace MoonSweepers.AP
 
         internal bool ShouldSendSector(int index)
         {
-            return !Slot.LimitSectorChecks || (index < Slot.GoalSectors && index % Slot.SectorStep == 0);
+            return !Slot.LimitSectorChecks || (index < Slot.PhysicalSectorGoal && index % Slot.PhysicalSectorStep == 0);
         }
 
         internal void PollSectorMilestones(int completed)
         {
-            int bounded = Math.Min(completed, Slot.GoalSectors);
-            while (MilestonesReported < (bounded + Slot.SectorStep - 1) / Slot.SectorStep)
+            int bounded = Math.Min(completed, Slot.CountSectorGoal);
+            while (MilestonesReported < (bounded + Slot.CountSectorStep - 1) / Slot.CountSectorStep)
             {
                 int next = MilestonesReported + 1;
-                int threshold = Math.Min(next * Slot.SectorStep, Slot.GoalSectors);
-                if (threshold > bounded || !Send($"Sectors Cleared: {threshold:000000}"))
+                int threshold = Math.Min(next * Slot.CountSectorStep, Slot.CountSectorGoal);
+                if (threshold > bounded || !Send(MilestoneLocationName(threshold)))
                     return;
                 MilestonesReported = next;
             }
@@ -668,6 +667,26 @@ namespace MoonSweepers.AP
         internal static string SectorName(int index)
         {
             return $"Sector {index + 1:000000}";
+        }
+
+        internal string SectorLocationName(int index)
+        {
+            return Slot.Version >= 7 ? (index + 1).ToString(CultureInfo.InvariantCulture) : SectorName(index);
+        }
+
+        internal string MilestoneLocationName(int count)
+        {
+            if (Slot.Version < 7)
+                return $"Sectors Cleared: {count:000000}";
+            int lastTwo = count % 100;
+            string suffix = lastTwo >= 11 && lastTwo <= 13 ? "th" : (count % 10) switch
+            {
+                1 => "st",
+                2 => "nd",
+                3 => "rd",
+                _ => "th"
+            };
+            return count.ToString(CultureInfo.InvariantCulture) + suffix;
         }
 
         internal void PollFlags(MoonWorld world)
@@ -903,7 +922,13 @@ namespace MoonSweepers.AP
         public int MoneyMultiplier = 1;
         public string SectorCheckMode = "physical";
         public int SectorStep = 1;
+        public int CountSectorGoal = 500;
+        public int PhysicalSectorGoal = 500;
+        public int CountSectorStep = 1;
+        public int PhysicalSectorStep = 1;
         public bool LimitSectorChecks;
+        public bool CountSectorChecks => SectorCheckMode == "count" || SectorCheckMode == "both";
+        public bool PhysicalSectorChecks => SectorCheckMode == "physical" || SectorCheckMode == "both";
         public bool IndependentShop;
         public bool ShuffleTools = true;
         public readonly Dictionary<string, List<string>> ItemGrants = new();
@@ -935,7 +960,8 @@ namespace MoonSweepers.AP
             if (root.TryGetProperty("sector_check_mode", out var mode))
             {
                 data.SectorCheckMode = mode.GetString();
-                if (data.SectorCheckMode != "count" && data.SectorCheckMode != "physical")
+                if (data.SectorCheckMode != "count" && data.SectorCheckMode != "physical"
+                    && (data.Version < 7 || (data.SectorCheckMode != "both" && data.SectorCheckMode != "neither")))
                     throw new InvalidDataException("Unknown sector check mode");
                 data.LimitSectorChecks = true;
             }
@@ -949,6 +975,22 @@ namespace MoonSweepers.AP
                 data.GoalSectors = goal.GetInt32();
             if (data.GoalSectors < 1 || data.GoalSectors > 163842)
                 throw new InvalidDataException("Invalid sector goal");
+            data.CountSectorGoal = data.GoalSectors;
+            data.PhysicalSectorGoal = data.GoalSectors;
+            data.CountSectorStep = data.SectorStep;
+            data.PhysicalSectorStep = data.SectorStep;
+            if (data.Version >= 7)
+            {
+                data.CountSectorGoal = root.GetProperty("count_sector_goal").GetInt32();
+                data.PhysicalSectorGoal = root.GetProperty("physical_sector_goal").GetInt32();
+                data.CountSectorStep = root.GetProperty("count_sector_sample").GetInt32();
+                data.PhysicalSectorStep = root.GetProperty("physical_sector_sample").GetInt32();
+                if (data.CountSectorGoal < 1 || data.CountSectorGoal > 163830
+                    || data.PhysicalSectorGoal < 1 || data.PhysicalSectorGoal > 163842
+                    || data.CountSectorStep < 1 || data.CountSectorStep > 1000
+                    || data.PhysicalSectorStep < 1 || data.PhysicalSectorStep > 1000)
+                    throw new InvalidDataException("Invalid sector track settings");
+            }
             if (root.TryGetProperty("money_multiplier", out var multiplier))
                 data.MoneyMultiplier = Math.Max(1, multiplier.GetInt32());
 

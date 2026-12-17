@@ -3,8 +3,8 @@
 > **AI disclosure:** AI was used to help develop this Archipelago mod.
 
 An Archipelago multiworld for **Moon Sweepers** (DragDrop Games, Steam app 5335510). Cleaning-count milestones
-award checks, along with 195 flags, 26 lunar sites, 33 achievements and 134 shop purchases. Milestones stop at the
-configured cleaning goal, not at the Moon's 163,842 sector IDs. Money, tools, containers, upgrade-tree nodes
+award checks, along with 195 flags, 26 lunar sites, 33 achievements and 134 shop purchases. Count and physical
+checks have independent limits and sampling. Money, tools, containers, upgrade-tree nodes
 and vehicles are shuffled across the multiworld; base tools are optional and unshuffled by default.
 
 - Current status, evidence and known gaps: [FINDINGS.md](FINDINGS.md)
@@ -43,25 +43,34 @@ Full instructions, including the bridge-folder override and troubleshooting: [IN
 
 | Option | Meaning |
 |---|---|
-| `sector_check_mode` | `count` (default): cleaned-sector milestones; `physical`: individual sector IDs |
-| `sector_checks` | `all`: every sector up to the goal; `sample`: every Nth, including the final goal milestone |
-| `sector_sample` | step for `sample` |
+| `sector_check_mode` | `count` (default), `physical`, `both`, or `neither` |
+| `count_sector_goal` / `physical_sector_goal` | count milestone and physical ID limits; `0` inherits `goal_sectors` |
+| `count_sector_sample` / `physical_sector_sample` | independent steps; `1` means all, `0` inherits legacy settings |
+| `sector_checks` / `sector_sample` | legacy sampling settings, used by a track whose sample is `0` |
 | `flag_checks` / `site_checks` / `achievement_checks` | include those checks |
-| `goal_sectors` | sectors to clean to finish (default 500) |
+| `goal_sectors` | independent victory target (default 163,830) |
 | `money_multiplier` | x1, x2, x3, x4, x5, x10, x20 or x100 on every money item |
 | `shuffle_tools` | default `false`: buy/use brushes normally; `true`: shuffle brush unlock items |
 
 The launcher's **Options Creator** reads these from `web_world.py`; the built-in YAML template is at
 `world/moon_sweepers/docs/Moon Sweepers.yaml`.
 
-For example, goal 690 with sample 3 creates **230 sector checks**, awarded at 3, 6, ... 690 cleaned sectors
-regardless of where you sweep. Initially empty sectors do not award count-mode checks.
+For example, `count_sector_goal: 690` with `count_sector_sample: 3` creates **230 count checks**, awarded
+at 3, 6, ... 690 cleaned sectors regardless of where you sweep. A partial interval adds the final count
+goal; physical sampling starts at ID 1. Initially empty sectors do not award count-mode checks.
 
 Normal logic starts with one reachable milestone. Each received non-money item copy adds at least one more
 until the cap, with quadratic growth later. All existing upgrade/tool/vehicle copies are progression for this
 estimated logic; extra copies above their normal caps do not count. Universal Tracker shows the next five
 milestones beyond normal capacity as difficult/yellow, without using them to guarantee generation.
 Building unlocks are not implemented.
+
+New seeds embed only the Moon Sweepers location names used by their players in the server datapackage.
+The full catalog remains available to the APWorld and tracker, and location IDs do not change. Multiple
+Moon Sweepers players share the union of their locations; all item names remain available. Existing seeds
+retain their original datapackage. New network names are decimal physical IDs (such as `1`) and ordinal
+count thresholds (such as `21st`); the full internal catalog retains its existing names for old trackers.
+Version-7 slots require the updated plugin and client. Very large seeds can still produce large datapackages.
 
 ## Shops and received items
 

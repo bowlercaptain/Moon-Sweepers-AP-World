@@ -25,7 +25,7 @@ class SectorLogicTests(unittest.TestCase):
         cls.items = importlib.import_module("moon_sector_test.items")
         cls.rules = importlib.import_module("moon_sector_test.rules")
 
-    def make_world(self, goal=690, step=3, mode="count", passthrough=None, shuffle_tools=False):
+    def make_world(self, goal=690, step=3, mode="count", passthrough=None, shuffle_tools=False, extra_options=None):
         multiworld = MultiWorld(1)
         multiworld.set_seed(12345)
         multiworld.game[1] = "Moon Sweepers"
@@ -38,6 +38,7 @@ class SectorLogicTests(unittest.TestCase):
             "site_checks": False, "achievement_checks": False,
             "shuffle_tools": shuffle_tools,
         }
+        values.update(extra_options or {})
         world.options = world.options_dataclass(**{
             name: option.from_any(values.get(name, option.default))
             for name, option in world.options_dataclass.type_hints.items()
@@ -58,6 +59,130 @@ class SectorLogicTests(unittest.TestCase):
         self.assertEqual(names[-1], "Sectors Cleared: 000690")
         self.assertEqual(len(multiworld.get_locations(1)), 230 + 134 + 1)
         self.assertTrue(all(not name.startswith("Sector ") for name in names))
+
+    def test_multidata_exports_union_of_used_locations_without_mutating_catalog(self):
+        from worlds.AutoWorld import data_package_checksum
+
+        world, _ = self.make_world(goal=7, step=3)
+        package = world.get_data_package_data()
+        original_names = package["location_name_to_id"]
+        original_groups = package["location_name_groups"]
+        count_name = "Sectors Cleared: 000003"
+        physical_name = "Sector 000001"
+        shop_name = world.shop_entries[0][0]
+        used_names = {count_name, physical_name, shop_name}
+        ids = {name: original_names[name] for name in used_names}
+        other_package = {"unchanged": True}
+        multidata = {
+            "slot_info": {
+                1: types.SimpleNamespace(game=world.game),
+                2: types.SimpleNamespace(game=world.game),
+                3: types.SimpleNamespace(game="Another Game"),
+            },
+            "locations": {
+                1: {ids[count_name]: (), ids[shop_name]: ()},
+                2: {ids[physical_name]: (), ids[shop_name]: ()},
+                3: {original_names["Sector 000002"]: ()},
+            },
+            "datapackage": {world.game: package, "Another Game": other_package},
+        }
+
+        world.modify_multidata(multidata)
+        exported = multidata["datapackage"][world.game]
+        compact_ids = {self.locations.network_location_name(name): id for name, id in ids.items()}
+        self.assertEqual(exported["location_name_to_id"], compact_ids)
+        self.assertEqual(set(exported["location_name_groups"]["Everywhere"]), set(compact_ids))
+        self.assertEqual(exported["item_name_to_id"], package["item_name_to_id"])
+        self.assertIs(multidata["datapackage"]["Another Game"], other_package)
+        self.assertIs(package["location_name_to_id"], original_names)
+        self.assertIs(package["location_name_groups"], original_groups)
+        self.assertIn("Sector 000002", original_names)
+        without_checksum = {key: value for key, value in exported.items() if key != "checksum"}
+        self.assertEqual(exported["checksum"], data_package_checksum(without_checksum))
+        self.assertNotEqual(exported["checksum"], package["checksum"])
+        world.modify_multidata(multidata)
+        self.assertEqual(multidata["datapackage"][world.game], exported)
+
+    def test_multidata_rejects_missing_location_mapping(self):
+        world, _ = self.make_world(goal=1, step=1)
+        multidata = {
+            "slot_info": {1: types.SimpleNamespace(game=world.game)},
+            "locations": {1: {987654321: ()}},
+            "datapackage": {world.game: world.get_data_package_data()},
+        }
+        with self.assertRaisesRegex(ValueError, "987654321"):
+            world.modify_multidata(multidata)
+
+    def test_multidata_retains_all_locations_for_full_count_mode(self):
+        world, _ = self.make_world(goal=1, step=1)
+        used_ids = set(range(700_000, 700_000 + 163_830))
+        multidata = {
+            "slot_info": {1: types.SimpleNamespace(game=world.game)},
+            "locations": {1: dict.fromkeys(used_ids)},
+            "datapackage": {world.game: world.get_data_package_data()},
+        }
+        world.modify_multidata(multidata)
+        names = multidata["datapackage"][world.game]["location_name_to_id"]
+        self.assertEqual(len(names), 163_830)
+        self.assertEqual(set(names.values()), used_ids)
+        self.assertIn("163830th", names)
+        self.assertNotIn("1", names)
+
+    def test_ordinal_names_and_numeric_ids(self):
+        examples = {1: "1st", 2: "2nd", 3: "3rd", 11: "11th", 12: "12th", 13: "13th",
+                    21: "21st", 69: "69th", 111: "111th", 112: "112th", 113: "113th",
+                    121: "121st", 420: "420th"}
+        for value, expected in examples.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.locations.network_location_name(self.locations.milestone_name(value)), expected)
+                self.assertEqual(self.locations.network_location_name(self.locations.sector_name(value - 1)), str(value))
+
+    def test_both_tracks_have_independent_limits_and_sampling(self):
+        world, multiworld = self.make_world(goal=100, mode="both", extra_options={
+            "count_sector_goal": 7, "count_sector_sample": 3,
+            "physical_sector_goal": 10, "physical_sector_sample": 4,
+        })
+        tracks = self.locations.sector_check_tracks(world)
+        self.assertEqual(tracks, [
+            [self.locations.milestone_name(n) for n in (3, 6, 7)],
+            [self.locations.sector_name(n - 1) for n in (1, 5, 9)],
+        ])
+        self.assertEqual(len(multiworld.get_locations(1)), 6 + 134 + 1)
+        slot = world.fill_slot_data()
+        self.assertEqual((slot["slot_data_version"], slot["goal_sectors"]), (7, 100))
+        self.assertEqual((slot["count_sector_goal"], slot["count_sector_sample"]), (7, 3))
+        self.assertEqual((slot["physical_sector_goal"], slot["physical_sector_sample"]), (10, 4))
+        restored, _ = self.make_world(passthrough=slot)
+        self.assertEqual(self.locations.sector_check_tracks(restored), tracks)
+
+    def test_neither_mode_retains_independent_victory_and_shop(self):
+        world, multiworld = self.make_world(goal=100, mode="neither", extra_options={
+            "count_sector_goal": 7, "physical_sector_goal": 10,
+        })
+        self.assertEqual(self.locations.sector_check_names(world), [])
+        self.assertEqual(len(multiworld.get_locations(1)), 134 + 1)
+        state = CollectionState(multiworld)
+        self.assertFalse(multiworld.get_location("Victory", 1).can_reach(state))
+        for name, maximum in world.progression_counts.items():
+            for _ in range(maximum):
+                state.collect(world.create_item(name), prevent_sweep=True)
+        self.assertTrue(multiworld.get_location("Victory", 1).can_reach(state))
+
+    def test_old_slot_keeps_verbose_names_and_legacy_settings(self):
+        world, _ = self.make_world(goal=7, step=3)
+        slot = dict(world.fill_slot_data())
+        slot["slot_data_version"] = 6
+        restored, _ = self.make_world(passthrough=slot)
+        self.assertFalse(restored.separate_sector_tracks)
+        package = restored.get_data_package_data()
+        name = "Sectors Cleared: 000003"
+        multidata = {
+            "slot_info": {1: types.SimpleNamespace(game=restored.game)},
+            "locations": {1: {package["location_name_to_id"][name]: ()}},
+            "datapackage": {restored.game: package},
+        }
+        restored.modify_multidata(multidata)
+        self.assertIn(name, multidata["datapackage"][restored.game]["location_name_to_id"])
 
     def test_remainder_and_goals_smaller_than_sample_have_final_check(self):
         for goal, step, expected in [(7, 3, [3, 6, 7]), (1, 1000, [1])]:
@@ -237,7 +362,7 @@ class SectorLogicTests(unittest.TestCase):
         world, _ = self.make_world()
         slot = dict(world.fill_slot_data())
         self.assertTrue(slot["independent_shop"])
-        self.assertEqual(slot["slot_data_version"], 6)
+        self.assertEqual(slot["slot_data_version"], 7)
         slot.pop("independent_shop")
         slot["slot_data_version"] = 3
         legacy, multiworld = self.make_world(passthrough=slot)

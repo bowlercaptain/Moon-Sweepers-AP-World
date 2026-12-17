@@ -5,6 +5,29 @@ namespace `MoonCleaners`; Steam app 5335510.
 
 ## Verdict
 
+December 17 datapackage update: the original static catalog exported 328,073 location names regardless of
+seed options. A minimal seed with 583 Moon Sweepers checks produced a roughly 9.08 MB network datapackage,
+larger than the Dome Keeper mod's configured 8 MiB WebSocket input buffer. That is a strong explanation
+for a reproduced disconnect, but a Dome Keeper playtest with the reduced package is still needed.
+New seeds embed the union of locations actually used by all Moon Sweepers slots; item names remain intact,
+and the full static catalog and original IDs remain available to the APWorld. Checksums and location groups
+are rebuilt for the reduced package. Existing seeds are unchanged, and exceptionally large seeds may still
+produce large packages. Three isolated multiworld generations covering count, physical and mixed teams
+exported the exact used-location union; their Moon Sweepers network packets were 25,965, 16,323 and
+33,697 bytes respectively (compact JSON). An isolated server delivered the mixed team's package and accepted
+all five slots, including with the previously installed APWorld; each Moon Sweepers slot could also scout and
+send a check. A synthetic full-count test retained all 163,830 requested milestone IDs.
+
+December 17 compact-name and independent-track update: version-7 slots use decimal physical IDs (`1`)
+and ordinal count thresholds (`1st`, `11th`, `21st`) in the network datapackage. Stable numeric IDs and
+the verbose internal catalog remain unchanged. Count and physical tracks can be enabled independently,
+with separate limits and sample steps; victory remains a separate cleaning goal. An actual two-player
+generation with every count milestone (163,830), every physical ID (163,842) and 134 shop checks exported
+327,806 Moon Sweepers locations. An isolated server delivered the verified 5,247,453-byte datapackage
+and accepted both players and checks from both tracks. This is below the installed Dome Keeper mod's
+8 MiB input buffer, but a live Dome Keeper connection is still required to confirm compatibility.
+The plugin and APWorld changes are not installed; new version-7 seeds require the updated plugin.
+
 December 7 design update: new seeds default to **cleaned-sector count milestones**, capped at the cleaning goal.
 Goal 690 / sample 3 now creates 230 sector checks, addressing issue #1. Physical-ID checks remain a YAML mode;
 old seeds retain their original full-map IDs. The historical maximum counts below include initially empty

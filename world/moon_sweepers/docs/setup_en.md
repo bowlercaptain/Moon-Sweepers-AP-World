@@ -25,10 +25,11 @@
 4. Sectors you finish, flags you raise, sites you survey, achievements and shop purchases are sent as checks.
    Money and upgrades arrive as items and are applied automatically.
 
-New seeds default to count-based sector milestones, capped at the cleaning goal. Goal 690 with sample step 3
-awards 230 checks at 3, 6, ... 690 actually cleaned sectors, regardless of sector IDs. Initially empty sectors
-do not advance these checks. `sector_check_mode: physical` keeps ID-based checks, capped to the first goal IDs.
-Old seeds without this field keep their original full-map ID behavior; new rules require generating a new seed.
+New seeds default to count-based sector milestones. `count_sector_goal: 690` and `count_sector_sample: 3`
+award 230 checks at 3, 6, ... 690 cleaned sectors, regardless of sector IDs. Initially empty sectors do not
+advance these checks. `sector_check_mode` can also be `physical`, `both`, or `neither`; physical checks use
+their own `physical_sector_goal` and `physical_sector_sample`. `goal_sectors` independently controls victory.
+The updated world and plugin are both required for version-7 slots; older slots keep their original behavior.
 
 One milestone starts in normal logic, with at least one more per received progression item copy until the cap
 and quadratic growth later. Universal Tracker can show the next five milestones as yellow/difficult without

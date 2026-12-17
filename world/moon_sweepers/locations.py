@@ -22,6 +22,19 @@ def milestone_name(count: int) -> str:
     return f"Sectors Cleared: {count:06d}"
 
 
+def ordinal(number: int) -> str:
+    suffix = "th" if 11 <= number % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def network_location_name(name: str) -> str:
+    if name.startswith("Sector "):
+        return str(int(name[len("Sector "):]))
+    if name.startswith("Sectors Cleared: "):
+        return ordinal(int(name[len("Sectors Cleared: "):]))
+    return name
+
+
 def build_all_names() -> dict[str, int]:
     table: dict[str, int] = {}
     for i in range(data.SECTOR_COUNT):
@@ -46,23 +59,31 @@ ALL_LOCATION_NAMES = build_all_names()
 LOCATION_NAME_TO_ID = ALL_LOCATION_NAMES
 
 
-def included_sector_indices(world) -> list[int]:
-    limit = data.SECTOR_COUNT if world.legacy_sector_checks else world.options.goal_sectors.value
-    option = world.options.sector_checks.value
-    if option == world.options.sector_checks.option_sample:
-        step = max(1, world.options.sector_sample.value)
-        return list(range(0, limit, step))
-    return list(range(limit))
+def track_settings(world, track: str) -> tuple[int, int]:
+    goal = getattr(world.options, f"{track}_sector_goal").value or world.options.goal_sectors.value
+    step = getattr(world.options, f"{track}_sector_sample").value
+    if not step:
+        step = (world.options.sector_sample.value
+                if world.options.sector_checks.value == world.options.sector_checks.option_sample else 1)
+    if track == "physical" and world.legacy_sector_checks:
+        goal = data.SECTOR_COUNT
+    return goal, step
+
+
+def sector_check_tracks(world) -> list[list[str]]:
+    mode = world.options.sector_check_mode.current_key
+    tracks = []
+    if mode in ("count", "both"):
+        goal, step = track_settings(world, "count")
+        tracks.append([milestone_name(min(index + step, goal)) for index in range(0, goal, step)])
+    if mode in ("physical", "both"):
+        goal, step = track_settings(world, "physical")
+        tracks.append([sector_name(index) for index in range(0, goal, step)])
+    return tracks
 
 
 def sector_check_names(world) -> list[str]:
-    indices = included_sector_indices(world)
-    if world.options.sector_check_mode.value == world.options.sector_check_mode.option_count:
-        goal = world.options.goal_sectors.value
-        step = (world.options.sector_sample.value
-                if world.options.sector_checks.value == world.options.sector_checks.option_sample else 1)
-        return [milestone_name(min(index + step, goal)) for index in indices]
-    return [sector_name(i) for i in indices]
+    return [name for track in sector_check_tracks(world) for name in track]
 
 
 def included_names(world) -> list[str]:

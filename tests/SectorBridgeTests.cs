@@ -77,6 +77,33 @@ try
     Set("Slot", Parse("""{"goal_sectors":690,"sector_checks":"sample","sector_sample":3,"sector_check_mode":"physical"}"""));
     Assert((bool)Invoke("ShouldSendSector", 687) && !(bool)Invoke("ShouldSendSector", 688)
         && !(bool)Invoke("ShouldSendSector", 690), "New physical slots must respect sampling and the goal cap.");
+    Set("Sent", new HashSet<string>());
+    Set("MilestonesReported", 0);
+    Set("Slot", Parse("""{"slot_data_version":7,"goal_sectors":100,"sector_check_mode":"both","count_sector_goal":7,"count_sector_sample":3,"physical_sector_goal":10,"physical_sector_sample":4}"""));
+    var beforeBoth = Checks().Length;
+    Invoke("PollSectorMilestones", 10);
+    Assert(Checks().Skip(beforeBoth).SequenceEqual(new[] { "3rd", "6th", "7th" }),
+        "Count checks must use actual thresholds, including the final partial interval.");
+    Assert((bool)Invoke("ShouldSendSector", 0) && (bool)Invoke("ShouldSendSector", 4)
+        && (bool)Invoke("ShouldSendSector", 8) && !(bool)Invoke("ShouldSendSector", 9)
+        && !(bool)Invoke("ShouldSendSector", 12), "Physical checks must use their own goal and sample.");
+    Assert((string)Invoke("SectorLocationName", 0) == "1"
+        && (string)Invoke("SectorLocationName", 420) == "421", "Physical names must be decimal and one-based.");
+    foreach (var (number, expected) in new[] {
+        (1, "1st"), (2, "2nd"), (3, "3rd"), (11, "11th"), (12, "12th"), (13, "13th"),
+        (21, "21st"), (69, "69th"), (111, "111th"), (112, "112th"), (113, "113th"),
+        (121, "121st"), (420, "420th")
+    })
+        Assert((string)Invoke("MilestoneLocationName", number) == expected, $"Wrong ordinal for {number}.");
+    foreach (var (mode, countEnabled, physicalEnabled) in new[] {
+        ("count", true, false), ("physical", false, true), ("both", true, true), ("neither", false, false)
+    })
+    {
+        var parsed = Parse($$"""{"slot_data_version":7,"sector_check_mode":"{{mode}}","count_sector_goal":7,"count_sector_sample":3,"physical_sector_goal":10,"physical_sector_sample":4}""");
+        Assert((bool)slotType.GetProperty("CountSectorChecks").GetValue(parsed) == countEnabled
+            && (bool)slotType.GetProperty("PhysicalSectorChecks").GetValue(parsed) == physicalEnabled,
+            $"Incorrect sector tracks for {mode}.");
+    }
     Set("Slot", Parse("""{"slot_data_version":2}"""));
     Assert((int)Invoke("RuntimeVehicleIndex", 2) == 4 && (int)Invoke("RuntimeVehicleIndex", 3) == 20
         && (int)Invoke("RuntimeVehicleIndex", 4) == 21, "Legacy vehicle grants must resolve to the visible models.");
