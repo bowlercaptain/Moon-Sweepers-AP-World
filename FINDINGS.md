@@ -26,7 +26,8 @@ generation with every count milestone (163,830), every physical ID (163,842) and
 327,806 Moon Sweepers locations. An isolated server delivered the verified 5,247,453-byte datapackage
 and accepted both players and checks from both tracks. This is below the installed Dome Keeper mod's
 8 MiB input buffer, but a live Dome Keeper connection is still required to confirm compatibility.
-The plugin and APWorld changes are not installed; new version-7 seeds require the updated plugin.
+New version-7 seeds require the updated plugin and APWorld. The candidate was installed locally after
+the isolated test; a live Dome Keeper connection is still needed.
 
 December 7 design update: new seeds default to **cleaned-sector count milestones**, capped at the cleaning goal.
 Goal 690 / sample 3 now creates 230 sector checks, addressing issue #1. Physical-ID checks remain a YAML mode;
